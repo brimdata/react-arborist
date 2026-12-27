@@ -1035,6 +1035,12 @@ _tree_.**selectAll**()
 
 Select all nodes.
 
+_tree_.**setSelection**(_{ ids, anchor, mostRecent }_)
+
+Replace the whole selection in one update, without scrolling or moving focus. _ids_ is an array of ids or data objects, or null to select nothing. _anchor_ and _mostRecent_ are the start and end of the range that the next _selectContiguous_ (Shift+click) adjusts. Both are required, but can be null. Calls _onSelect_ once, however many nodes are selected. Unlike the other selection methods, it doesn't check _disableSelect_, so leave out any nodes that shouldn't be selected.
+
+For example, to select a node and its children: `tree.setSelection({ ids: [node.id, ...(node.children ?? []).map((n) => n.id)], anchor: node.id, mostRecent: node.id })`.
+
 ### Visibility
 
 _tree_.**open**(_id_)
