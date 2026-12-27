@@ -23,7 +23,7 @@ import { createAnimationFrameThrottle } from "../dnd/animation-frame-throttle.js
 import { Store } from "redux";
 import { createList } from "../data/create-list.js";
 import { createIndex } from "../data/create-index.js";
-import { TreeLayout, TreeLayoutHost } from "../layout/tree-layout.js";
+import { ItemSize, TreeLayout, TreeLayoutHost } from "../layout/tree-layout.js";
 
 const { safeRun } = utils;
 
@@ -182,8 +182,11 @@ export class TreeApi<T> {
     return this.layout.onRedraw(listener);
   }
 
+  /** The overscanCount prop, plus the rows react-window would otherwise leave
+   * unmounted at the top of the viewport because it doesn't know about the top
+   * padding. Pass it to the list in a custom renderContainer. */
   get overscanCount() {
-    return this.props.overscanCount ?? 1;
+    return (this.props.overscanCount ?? 1) + this.layout.paddingOverscan;
   }
 
   get searchTerm() {
@@ -432,6 +435,8 @@ export class TreeApi<T> {
   }
 
   pageUp() {
+    const target = this.paddedPageTarget("up");
+    if (target !== null) return this.focus(this.at(target));
     const start = this.visibleStartIndex;
     const stop = this.visibleStopIndex;
     const page = stop - start;
@@ -445,6 +450,8 @@ export class TreeApi<T> {
   }
 
   pageDown() {
+    const target = this.paddedPageTarget("down");
+    if (target !== null) return this.focus(this.at(target));
     const start = this.visibleStartIndex;
     const stop = this.visibleStopIndex;
     const page = stop - start;
@@ -455,6 +462,17 @@ export class TreeApi<T> {
       index = Math.min(index + page, this.visibleNodes.length - 1);
     }
     this.focus(this.at(index));
+  }
+
+  /* With padding, the visible range react-window reports isn't the rows on
+     screen, so work it out from the scroll position. Null when that range is
+     right, or when a custom container has no react-window list to measure. */
+  private paddedPageTarget(direction: "up" | "down"): number | null {
+    const list = this.list.current;
+    if (!list || (this.paddingTop === 0 && this.layout.paddingBottom === 0)) return null;
+    const { offset, viewport, itemSize } = this.measureList(list);
+    const index = this.focusedNode?.rowIndex ?? 0;
+    return this.layout.pageTarget(direction, index, offset, { viewport, itemSize });
   }
 
   select(node: Identity | T, opts: { align?: Align; focus?: boolean } = {}) {
@@ -885,7 +903,7 @@ export class TreeApi<T> {
           if (superseded()) return;
           const index = this.idToIndex[id];
           if (index === undefined) return;
-          this.list.current?.scrollToItem(index, align);
+          this.scrollToRow(index, align);
           /* react-window only scrolls vertically. A deeply nested node is
              indented by level * indent and can sit past the right edge when rows
              overflow horizontally, so bring it into view ourselves (#220). */
@@ -894,6 +912,43 @@ export class TreeApi<T> {
         // Only waitFor giving up is ignored; errors thrown while scrolling reject.
         () => {},
       );
+  }
+
+  /* Vertical half of scrolling a row into view. Not react-window's
+     scrollToItem, which ignores the padding props (#81). */
+  private scrollToRow(index: number, align: Align) {
+    const list = this.list.current;
+    if (!list) return;
+    const { offset, viewport, itemSize, el } = this.measureList(list);
+    /* Like scrollToItem, leave room for a horizontal scrollbar. The element's
+       clientHeight is exactly what shows rows, so the rest of the list's height
+       is hidden, whatever the scrollbar's size and however borders are sized. */
+    const shown = el?.clientHeight;
+    const scrollbarSize =
+      el && el.scrollWidth > el.clientWidth && typeof shown === "number" && shown > 0
+        ? Math.max(0, viewport - shown)
+        : 0;
+    list.scrollTo(
+      this.layout.scrollOffsetForRow(index, align, offset, { scrollbarSize, viewport, itemSize }),
+    );
+  }
+
+  /* Everything comes from the mounted list first, as in scrollToItem: a custom
+     renderContainer may leave listEl unset or point it at another element, and
+     may size its list or rows differently from the tree. The list's own offset
+     also already reflects a scrollTo() the DOM hasn't caught up with. */
+  private measureList(list: FixedSizeList | VariableSizeList) {
+    const { state, props, _outerRef } = list as {
+      state?: { scrollOffset?: number };
+      props?: { height?: number | string; itemSize?: ItemSize };
+      _outerRef?: HTMLDivElement | null;
+    };
+    return {
+      offset: state?.scrollOffset ?? this.scrollOffset,
+      viewport: typeof props?.height === "number" ? props.height : this.layout.height,
+      itemSize: props?.itemSize,
+      el: _outerRef ?? this.listEl.current,
+    };
   }
 
   /**
@@ -1073,6 +1128,9 @@ function createLayoutHost<T>(tree: TreeApi<T>): TreeLayoutHost<T> {
       return tree.visibleNodes.length;
     },
     nodeAt: (index) => tree.at(index),
+    get rowHeightAt() {
+      return tree.rowHeightAt;
+    },
     resetListCache: (afterIndex, shouldForceUpdate) => {
       const list = tree.list.current;
       if (list && "resetAfterIndex" in list) {
