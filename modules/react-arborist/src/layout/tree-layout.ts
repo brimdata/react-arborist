@@ -114,6 +114,17 @@ function asPixels(value: number | string | undefined | null) {
   return /^\d+(\.\d+)?$/.test(trimmed) ? Number(trimmed) : trimmed;
 }
 
+/** Row heights as a react-window list takes them: one size, or one per index. */
+export type ItemSize = number | ((index: number) => number);
+
+/** Where rows sit, measured from the top of the first one (padding excluded). */
+type RowGeometry = {
+  topOf(index: number): number;
+  heightOf(index: number): number;
+  /** Whether every row has the same height, as in a FixedSizeList. */
+  fixed: boolean;
+};
+
 export interface TreeLayoutHost<T> {
   readonly props: Pick<
     TreeProps<T>,
@@ -128,6 +139,8 @@ export interface TreeLayoutHost<T> {
   >;
   readonly visibleNodesLength: number;
   nodeAt(index: number): NodeApi<T> | null;
+  /** The function the default container passes its list as itemSize. */
+  readonly rowHeightAt?: (index: number) => number;
   resetListCache(afterIndex: number, shouldForceUpdate?: boolean): void;
   readonly usesDefaultContainer: boolean;
 }
@@ -201,6 +214,91 @@ export class TreeLayout<T> {
   }
 
   /**
+   * How many more rows react-window has to mount above its own range to cover
+   * the viewport. It picks rows as if there were no top padding, so it starts
+   * up to paddingTop too far down the list: this is the most rows any
+   * paddingTop-tall stretch of the tree can touch.
+   */
+  get paddingOverscan(): number {
+    const padding = this.paddingTop;
+    const count = this.host.visibleNodesLength;
+    if (padding <= 0 || count === 0) return 0;
+    if (typeof this.host.props.rowHeight !== "function") {
+      return this.rowHeight > 0 ? Math.min(count, Math.ceil(padding / this.rowHeight)) : 0;
+    }
+    const offsets = this.getRowOffsets();
+    let most = 0;
+    let first = 0;
+    for (let last = 0; last < count; last++) {
+      while (offsets[last] - offsets[first + 1] >= padding) first++;
+      most = Math.max(most, last - first);
+    }
+    return most;
+  }
+
+  /**
+   * The row PageUp or PageDown moves to from row `index`. Works from the rows
+   * as drawn, since react-window's visible range ignores the padding props. A
+   * page is always a viewport of rows, even where padding fills part of it.
+   */
+  pageTarget(
+    direction: "up" | "down",
+    index: number,
+    scrollOffset: number,
+    opts: { viewport?: number; itemSize?: ItemSize } = {},
+  ): number {
+    const last = this.host.visibleNodesLength - 1;
+    if (last < 0) return 0;
+    const rows = this.rowGeometry(opts.itemSize);
+    const viewport = opts.viewport ?? this.height;
+    const viewTop = scrollOffset - this.paddingTop;
+    if (direction === "up") {
+      const start = this.rowIndexAt(viewTop, rows);
+      if (index > start) return start;
+      const pageTop = rows.topOf(start) + rows.heightOf(start) - viewport;
+      return Math.max(0, Math.min(start - 1, this.rowIndexAt(pageTop, rows)));
+    }
+    const stop = this.rowIndexAt(viewTop + viewport, rows, true);
+    if (index < stop) return stop;
+    const pageBottom = rows.topOf(index) + viewport;
+    return Math.min(last, Math.max(index + 1, this.rowIndexAt(pageBottom, rows, true)));
+  }
+
+  /** The last row starting at or above `y` (strictly above it if `before`). */
+  private rowIndexAt(y: number, rows: RowGeometry, before = false): number {
+    let low = 0;
+    let high = this.host.visibleNodesLength - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      const top = rows.topOf(middle);
+      if (before ? top < y : top <= y) low = middle;
+      else high = middle - 1;
+    }
+    return low;
+  }
+
+  /* A custom renderContainer may give its list a different itemSize from the
+     tree's rowHeight, and the rows are drawn where the list puts them. */
+  private rowGeometry(itemSize?: ItemSize): RowGeometry {
+    if (typeof itemSize === "number") {
+      return { topOf: (i) => i * itemSize, heightOf: () => itemSize, fixed: true };
+    }
+    if (typeof itemSize === "function" && itemSize !== this.host.rowHeightAt) {
+      const offsets = this.prefixSum(itemSize);
+      return {
+        topOf: (i) => offsets[i],
+        heightOf: (i) => offsets[i + 1] - offsets[i],
+        fixed: false,
+      };
+    }
+    return {
+      topOf: (i) => this.rowTopPosition(i),
+      heightOf: (i) => this.rowHeightAt(i),
+      fixed: typeof this.host.props.rowHeight !== "function",
+    };
+  }
+
+  /**
    * The vertical scroll offset that brings row `index` into view, following
    * react-window's scrollToItem alignment rules. react-window can't be asked
    * directly: it doesn't know about the padding props, while the tree draws
@@ -219,6 +317,8 @@ export class TreeLayout<T> {
       scrollbarSize?: number;
       /** The mounted list's height, when a custom container sizes it itself. */
       viewport?: number;
+      /** The mounted list's itemSize, when it differs from the tree's rowHeight. */
+      itemSize?: ItemSize;
     } = {},
   ): number {
     const count = this.host.visibleNodesLength;
@@ -226,8 +326,11 @@ export class TreeLayout<T> {
     const scrollbarSize = opts.scrollbarSize ?? 0;
     const viewport = opts.viewport ?? this.height;
     const i = Math.max(0, Math.min(index, count - 1));
-    const rowTop = this.paddingTop + this.rowTopPosition(i);
-    const rowHeight = this.rowHeightAt(i);
+    const rows = this.rowGeometry(opts.itemSize);
+    const rowTop = this.paddingTop + rows.topOf(i);
+    const rowHeight = rows.heightOf(i);
+    const contentHeight =
+      this.paddingTop + rows.topOf(count - 1) + rows.heightOf(count - 1) + this.paddingBottom;
     /* What the list shows above a horizontal scrollbar. It sets how far the
        list can scroll and how much room a row has; the smart and center rules
        below measure distance in whole viewports, as react-window does. */
@@ -237,7 +340,7 @@ export class TreeLayout<T> {
     const padBelow = i === count - 1 ? Math.min(this.paddingBottom, room - padAbove) : 0;
     const top = rowTop - padAbove;
     const bottom = rowTop + rowHeight + padBelow;
-    const lastOffset = Math.max(0, this.contentHeight - visible);
+    const lastOffset = Math.max(0, contentHeight - visible);
     const maxOffset = Math.min(lastOffset, top);
     const minOffset = Math.max(0, bottom - visible);
     let mode = align;
@@ -254,7 +357,7 @@ export class TreeLayout<T> {
         const middle = Math.round(minOffset + (maxOffset - minOffset) / 2);
         /* FixedSizeList snaps to the top when centering would leave less than
            half a viewport above; VariableSizeList doesn't. */
-        if (typeof this.host.props.rowHeight !== "function" && middle < Math.ceil(viewport / 2)) {
+        if (rows.fixed && middle < Math.ceil(viewport / 2)) {
           return 0;
         }
         return Math.max(0, Math.min(lastOffset, middle));
@@ -324,11 +427,15 @@ export class TreeLayout<T> {
   /** Lazily-built prefix sum where offsets[i] is the top of row i. */
   private getRowOffsets(): number[] {
     if (this.rowOffsets) return this.rowOffsets;
+    this.rowOffsets = this.prefixSum((index) => this.rowHeightAt(index));
+    return this.rowOffsets;
+  }
+
+  private prefixSum(heightOf: (index: number) => number): number[] {
     const offsets: number[] = [0];
     for (let i = 0; i < this.host.visibleNodesLength; i++) {
-      offsets.push(offsets[i] + this.rowHeightAt(i));
+      offsets.push(offsets[i] + heightOf(i));
     }
-    this.rowOffsets = offsets;
     return offsets;
   }
 }
