@@ -31,6 +31,7 @@ export const RowContainer = React.memo(function RowContainer<T>({
 }: RowContainerProps) {
   useDataUpdates(); // Re-render when tree props or visability changes
   useRowStateUpdates(); // So that useFreshNode sees node and drag id changes
+  const tree = useTreeApi<T>();
   const node = useFreshNode<T>(index);
 
   const shouldFocusRef = useRef(false);
@@ -50,10 +51,13 @@ export const RowContainer = React.memo(function RowContainer<T>({
   );
 
   useEffect(() => {
-    if (!node.isEditing && node.isFocused) {
-      rowElRef.current?.focus({ preventScroll: true });
-    }
-  }, [node.isEditing, node.isFocused, rowElRef]);
+    if (node.isEditing || !node.isFocused) return;
+    tree.focusedRowEl = rowElRef;
+    rowElRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (tree.focusedRowEl === rowElRef) tree.focusedRowEl = null;
+    };
+  }, [node.isEditing, node.isFocused, rowElRef, tree]);
 
   return (
     <RowView
