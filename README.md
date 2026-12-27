@@ -127,12 +127,34 @@ function Node({ node, style, dragHandle }) {
 Here we use the _data_ prop to make the tree a controlled component. We must handle all the data modifications ourselves using the props below.
 
 ```jsx
+import { useState } from "react";
+import { Tree, adjustMoveIndex } from "react-arborist";
+
 function App() {
-  /* Handle the data modifications outside the tree component */
-  const onCreate = ({ parentId, index, type }) => {};
-  const onRename = ({ id, name }) => {};
-  const onMove = ({ dragIds, parentId, index }) => {};
-  const onDelete = ({ ids }) => {};
+  const [data, setData] = useState(initialData);
+
+  const onCreate = ({ parentId, index, type }) => {
+    const node = { id: crypto.randomUUID(), name: "" };
+    if (type === "internal") node.children = [];
+    setData((data) => insertNodes(data, parentId, index, [node]));
+    return node; // The tree focuses the new node and starts editing its name
+  };
+
+  const onRename = ({ id, name }) => {
+    setData((data) => renameNode(data, id, name));
+  };
+
+  const onMove = ({ dragIds, parentId, index }) => {
+    setData((data) => {
+      const siblings = parentId ? findNodes(data, [parentId])[0].children : data;
+      const to = adjustMoveIndex({ index, dragIds, siblingIds: siblings.map((n) => n.id) });
+      return insertNodes(removeNodes(data, dragIds), parentId, to, findNodes(data, dragIds));
+    });
+  };
+
+  const onDelete = ({ ids }) => {
+    setData((data) => removeNodes(data, ids));
+  };
 
   return (
     <Tree
@@ -144,7 +166,38 @@ function App() {
     />
   );
 }
+
+/* These helpers return new arrays instead of changing the data in place. */
+
+function findNodes(nodes, ids) {
+  return nodes.flatMap((n) => (ids.includes(n.id) ? [n] : findNodes(n.children ?? [], ids)));
+}
+
+function insertNodes(nodes, parentId, index, added) {
+  // A null parentId means the top level
+  if (parentId === null) return [...nodes.slice(0, index), ...added, ...nodes.slice(index)];
+  return nodes.map((n) => {
+    if (!n.children) return n;
+    const isParent = n.id === parentId;
+    return { ...n, children: insertNodes(n.children, isParent ? null : parentId, index, added) };
+  });
+}
+
+function removeNodes(nodes, ids) {
+  return nodes
+    .filter((n) => !ids.includes(n.id))
+    .map((n) => (n.children ? { ...n, children: removeNodes(n.children, ids) } : n));
+}
+
+function renameNode(nodes, id, name) {
+  return nodes.map((n) => {
+    if (n.id === id) return { ...n, name };
+    return n.children ? { ...n, children: renameNode(n.children, id, name) } : n;
+  });
+}
 ```
+
+To save changes to a server, make the request in these handlers too. If you'd rather not write them yourself, `useSimpleTree` provides all four (see [below](#let-the-tree-manage-data-and-save-changes-yourself)).
 
 #### The `onMove` index
 
@@ -234,6 +287,19 @@ function App() {
       (node, term) => node.data.name.toLowerCase().includes(term.toLowerCase())
     }
   />
+}
+```
+
+To also show everything inside a matching folder, have _searchMatch_ check the node's ancestors. Nodes included this way count toward _tree.filteredCount_ too.
+
+```jsx
+const matches = (data, term) => data.name.toLowerCase().includes(term.toLowerCase());
+
+function searchMatch(node, term) {
+  for (let n = node; n && !n.isRoot; n = n.parent) {
+    if (matches(n.data, term)) return true;
+  }
+  return false;
 }
 ```
 
