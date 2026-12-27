@@ -55,6 +55,9 @@ export class TreeApi<T> {
   private typeaheadTerm = "";
   private typeaheadMatched = false;
   private typeaheadTimeout: ReturnType<typeof setTimeout> | null = null;
+  /** The row holding tree focus, while it is mounted and not being edited.
+   * @internal */
+  focusedRowEl: MutableRefObject<HTMLElement | null> | null = null;
   /** @internal */
   readonly layout: TreeLayout<T>;
   /** Whether this tree participates in an ancestor DndContext rather than

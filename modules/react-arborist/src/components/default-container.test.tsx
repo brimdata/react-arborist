@@ -109,6 +109,31 @@ test("clicking empty tree space clears the selection by default (#245)", async (
   expect(a.getAttribute("aria-selected")).toBe("false");
 });
 
+/* #233: a mousedown on empty space moves DOM focus to the container. jsdom
+   doesn't do that for fireEvent.click, so this focuses the element directly. */
+test("focus returns to the focused row when it moves to the container (#233)", async () => {
+  render(<Tree<Datum> data={data} openByDefault />);
+  const [, a] = screen.getAllByRole("treeitem");
+  await click(a);
+  expect(document.activeElement).toBe(a);
+
+  act(() => screen.getByRole("tree").focus());
+  expect(document.activeElement).toBe(a);
+});
+
+test("a control inside a row can still take focus (#233)", async () => {
+  render(
+    <Tree<Datum> data={data} openByDefault>
+      {({ node }) => <button>{node.data.name}</button>}
+    </Tree>,
+  );
+  const button = screen.getByRole("button", { name: "a" });
+  await click(button);
+
+  act(() => button.focus());
+  expect(document.activeElement).toBe(button);
+});
+
 test("disableDeselectOnClick keeps the selection when empty space is clicked (#245, #308)", async () => {
   const ref = createRef<TreeApi<Datum> | undefined>();
   render(<Tree<Datum> data={data} openByDefault disableDeselectOnClick ref={ref} />);

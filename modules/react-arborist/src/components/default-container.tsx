@@ -32,6 +32,11 @@ export function DefaultContainer() {
       onFocus={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
           tree.onFocus();
+        } else if (e.target === e.currentTarget) {
+          /* Clicking empty space moves DOM focus from the row to the container.
+             The focused node hasn't changed, so its row won't take focus back
+             by itself (#233). */
+          tree.focusedRowEl?.current?.focus({ preventScroll: true });
         }
       }}
       onBlur={(e) => {
