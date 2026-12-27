@@ -30,6 +30,9 @@ export function DefaultContainer() {
       onClick={tree.props.onClick}
       tabIndex={0}
       onFocus={(e) => {
+        /* React also bubbles focus events from portals (a row's context menu,
+           say). Focus there is outside the tree (#249). */
+        if (!e.currentTarget.contains(e.target)) return;
         if (!e.currentTarget.contains(e.relatedTarget)) {
           tree.onFocus();
         } else if (e.target === e.currentTarget) {

@@ -1,7 +1,9 @@
 import { createRef } from "react";
+import { createPortal } from "react-dom";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Tree } from "./tree.js";
 import { TreeApi } from "../interfaces/tree-api.js";
+import type { TreeProps } from "../types/tree-props.js";
 
 type Datum = { id: string; name: string; children?: Datum[] };
 
@@ -132,6 +134,61 @@ test("a control inside a row can still take focus (#233)", async () => {
 
   act(() => button.focus());
   expect(document.activeElement).toBe(button);
+});
+
+/* #249: React bubbles focus events from a portaled menu up to the tree. */
+describe("focus inside a menu portaled out of a row (#249)", () => {
+  function setup(renderRow?: TreeProps<Datum>["renderRow"]) {
+    const ref = createRef<TreeApi<Datum> | undefined>();
+    const onRender = jest.fn();
+    render(
+      <Tree<Datum> data={data} openByDefault ref={ref} renderRow={renderRow}>
+        {({ node }) => {
+          onRender();
+          return (
+            <div>
+              {node.data.name}
+              {node.id === "2" &&
+                createPortal(
+                  <div role="menu">
+                    <button>Copy</button>
+                    <button>Paste</button>
+                  </div>,
+                  document.body,
+                )}
+            </div>
+          );
+        }}
+      </Tree>,
+    );
+    return { tree: ref.current!, onRender };
+  }
+
+  const PlainRow: TreeProps<Datum>["renderRow"] = ({ node, attrs, innerRef, children }) => (
+    <div {...attrs} ref={innerRef} onClick={node.handleClick}>
+      {children}
+    </div>
+  );
+
+  test.each([
+    ["the default row", undefined],
+    ["a custom row that lets focus events bubble", PlainRow],
+  ])("moving between items does not re-render rows with %s", async (_name, renderRow) => {
+    const { tree, onRender } = setup(renderRow);
+    await click(screen.getAllByRole("treeitem")[1]);
+    const copy = screen.getByRole("button", { name: "Copy" });
+    const paste = screen.getByRole("button", { name: "Paste" });
+
+    act(() => copy.focus());
+    expect(tree.hasFocus).toBe(false);
+    onRender.mockClear();
+
+    act(() => paste.focus());
+    act(() => copy.focus());
+    expect(document.activeElement).toBe(copy);
+    expect(tree.hasFocus).toBe(false);
+    expect(onRender).not.toHaveBeenCalled();
+  });
 });
 
 test("disableDeselectOnClick keeps the selection when empty space is clicked (#245, #308)", async () => {

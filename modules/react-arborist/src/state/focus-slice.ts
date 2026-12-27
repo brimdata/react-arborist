@@ -23,7 +23,8 @@ export function reducer(
   if (action.type === "FOCUS") {
     return { ...state, id: action.id, treeFocused: true };
   } else if (action.type === "TREE_BLUR") {
-    return { ...state, treeFocused: false };
+    /* Keep the same reference when already blurred, so rows don't re-render. */
+    return state.treeFocused ? { ...state, treeFocused: false } : state;
   } else {
     return state;
   }
