@@ -1,3 +1,9 @@
+# Version 5.3.3
+
+**Fixes**
+
+- Clicking empty space in the tree keeps focus on the focused row instead of moving it to the tree container, which drew a focus ring around the whole tree (issue #233). (#424)
+
 # Version 5.3.2
 
 **Fixes**
