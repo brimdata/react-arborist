@@ -1,3 +1,10 @@
+# Version 5.3.4
+
+**Fixes**
+
+- Moving focus between items of a menu that a row renders through a portal, as
+many context menus do on hover, no longer re-renders every row (issue #249). (#425)
+
 # Version 5.3.3
 
 **Fixes**
